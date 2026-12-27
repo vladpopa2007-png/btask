@@ -26,10 +26,7 @@ $ ./btask list
 [ ] #1 Buy milk due:2026-12-31
 [ ] #2 Call mom
 $ ./btask done 1
-Task #1 updated
-$ ./btask list
-[x] #1 Buy milk due:2026-12-31
-[ ] #2 Call mom
+Task #1 marked done
 $ ./btask list done
 [x] #1 Buy milk due:2026-12-31
 $ ./btask rm 2
@@ -42,34 +39,63 @@ Task #2 removed
 |----------------------|---------|-------------|
 | `BTASK_FILE` | `tasks.json` | Path to the JSON storage file |
 
-Tasks are persisted as JSON in the storage file.
+Tasks are persisted as JSON in the storage file. The default path `tasks.json` is relative to your current working directory, so running `btask` from different folders creates separate task lists.
 
 ## Build and run
 
 ```bash
-# Build
+# Build (native binary, requires Clang 16+ on Windows)
 blood build btask.main -o ./btask.exe
 
-# Run
+# Run (on Windows, the built binary is btask.exe; examples use ./btask for Git Bash)
 ./btask add "Learn Blood"
 ./btask list
 
 # Run tests
 blood test
+# or without Clang:
+blood test --engine vm
 ```
 
 Blood 0.0.23 requires Clang 16+ for native compilation on Windows. Install via:
 
 ```bash
 winget install LLVM.LLVM
-export BLOOD_CC="C:\Program Files\LLVM\bin\clang.exe"
-export BLOOD_STD_STORE="C:\Users\Asus\.blood\toolchains\v0.0.23\std-store"
+```
+
+Set up environment variables (use PowerShell or Git Bash):
+
+```bash
+# Git Bash / PowerShell (Unix-style syntax):
+export BLOOD_CC="C:/Program Files/LLVM/bin/clang.exe"
+export BLOOD_STD_STORE="$HOME/.blood/toolchains/v0.0.23/std-store"
+
+# PowerShell (native syntax):
+$env:BLOOD_CC = "C:\Program Files\LLVM\bin\clang.exe"
+$env:BLOOD_STD_STORE = "$HOME\.blood\toolchains\v0.0.23\std-store"
+```
+
+Replace `$HOME` or `%USERPROFILE%` with your actual Windows username if needed.
+
+## Date format
+
+Due dates are stored as free-form text in `YYYY-MM-DD` format (e.g., `2026-12-31`). Blood does not validate the date at this time — any string is accepted.
+
+## Multi-word text
+
+Descriptions and new text for `edit` can contain spaces. Quote them if your shell requires it:
+
+```
+./btask add "Buy milk and eggs" "2026-12-31"
+./btask edit 1 "Buy milk, eggs, and bread"
 ```
 
 ## About Blood
 
-Blood is early pre-alpha — breaking changes expected before 1.0. Cryptography and TLS are unaudited; not for production security. See the [Blood Wiki](https://github.com/vladpopa2007-png/btask/wiki) and [Blood Report](https://github.com/vladpopa2007-png/btask) for hands-on experience building this tool.
+Blood is early pre-alpha — breaking changes expected before 1.0. Cryptography and TLS are unaudited; not for production security.
+
+This project is part of hands-on exploration of Blood. See the [Blood repository](https://github.com/anomalyco/blood) for the language itself.
 
 ## License
 
-MIT License — see [Blood's license](https://github.com/anomalyco/blood/blob/dev/LICENSE).
+MIT License

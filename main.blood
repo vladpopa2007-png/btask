@@ -216,7 +216,15 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std
             return 1u8
         }
         if toggle_done(path, id)? {
-            std.sys.Stdio.write_out("Task #$id updated\n")?
+            let tasks2 = list_tasks(path)?
+            // Find the task and show its new state
+            for t in tasks2 {
+                if t.id == id {
+                    let state = if t.done { "done" } else { "pending" }
+                    std.sys.Stdio.write_out("Task #$id marked $state\n")?
+                    break
+                }
+            }
         } else {
             std.sys.Stdio.write_out("Task #$id not found\n")?
         }
