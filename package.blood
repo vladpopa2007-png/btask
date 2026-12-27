@@ -1,0 +1,6 @@
+Package {
+    name: "btask"
+    version: "0.1.0"
+    entry: "btask.main"
+    caps: [.Fs, .Stdio, .Env]
+}

@@ -1,0 +1,425 @@
+/// btask: a command-line task manager.
+/// Commands:
+///   btask add "description" [due]   — add a new task with optional due date
+///   btask list [all|done|pending]   — list tasks (default: all)
+///   btask done <id>                 — mark a task as done / undone
+///   btask due <id> [date]           — set or clear due date for a task
+///   btask edit <id> <text>          — edit a task's description
+///   btask rm <id>                   — remove a task
+///   btask clear                     — remove all completed tasks
+/// Tasks are stored as JSON in `tasks.json` (or $BTASK_FILE).
+namespace btask
+
+/// A single task.
+@derive(std.Json, Eq, Show)
+pub struct Task {
+    pub id: u64,
+    pub description: str,
+    pub done: bool,
+    pub due: Option<str>,
+}
+
+/// Load tasks from a JSON file. Missing or empty file -> empty vec.
+pub fn load_tasks(path: str) -> Vec<Task> needs { std.sys.Fs } fails { std.json.Bad } {
+    let text = try { std.sys.Fs.read_text(path)? } catch { std.sys.IoError { .. } => "", std.Malformed { .. } => "" }
+    if text.len() == 0u64 { return Vec.new() }
+    std.json.decode<Vec<Task>>(text)?
+}
+
+/// Save tasks to a JSON file.
+pub fn save_tasks(path: str, tasks: Vec<Task>) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    let json = std.json.encode(tasks)
+    std.sys.write_text(path, json)?
+}
+
+/// Compute the next available task id.
+pub fn next_id(tasks: [Task]) -> u64 {
+    let max: u64 = 0
+    for t in tasks {
+        if t.id > max { max = t.id }
+    }
+    max + 1u64
+}
+
+/// Add a task and return its new id.
+pub fn add_task(path: str, description: str, due: Option<str>) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad } {
+    let tasks = load_tasks(path)?
+    let id = next_id(tasks)
+    let task = Task { id: id, description: description.clone(), done: false, due: due.clone() }
+    let new_tasks = tasks
+    new_tasks.push(move task)
+    save_tasks(path, new_tasks)?
+    id
+}
+
+/// List all tasks.
+pub fn list_tasks(path: str) -> Vec<Task> needs { std.sys.Fs } fails { std.json.Bad } {
+    load_tasks(path)?
+}
+
+/// Filter tasks by completion status.
+pub fn filter_tasks(tasks: [Task], status: str) -> Vec<Task> {
+    let kept: Vec<Task> = Vec.new()
+    for t in tasks {
+        if status == "done" && t.done {
+            kept.push(t.clone())
+        } else if status == "pending" && !t.done {
+            kept.push(t.clone())
+        } else if status == "all" {
+            kept.push(t.clone())
+        }
+    }
+    kept
+}
+
+/// Mark a task as done (or undo if already done). Returns true if found.
+pub fn toggle_done(path: str, id: u64) -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad } {
+    let tasks = load_tasks(path)?
+    let found = false
+    for t in mut tasks {
+        if t.id == id {
+            t.done = !t.done
+            found = true
+        }
+    }
+    if found {
+        save_tasks(path, tasks)?
+    }
+    found
+}
+
+/// Set or clear the due date on an existing task. Returns true if found.
+/// If `due` is `.None`, the due date is cleared.
+pub fn set_due(path: str, id: u64, due: Option<str>) -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad } {
+    let tasks = load_tasks(path)?
+    let found = false
+    for t in mut tasks {
+        if t.id == id {
+            t.due = due.clone()
+            found = true
+        }
+    }
+    if found {
+        save_tasks(path, tasks)?
+    }
+    found
+}
+
+/// Edit a task's description. Returns true if found.
+pub fn edit_task(path: str, id: u64, description: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad } {
+    let tasks = load_tasks(path)?
+    let found = false
+    for t in mut tasks {
+        if t.id == id {
+            t.description = description.clone()
+            found = true
+        }
+    }
+    if found {
+        save_tasks(path, tasks)?
+    }
+    found
+}
+
+/// Remove a task by id. Returns true if found.
+pub fn remove_task(path: str, id: u64) -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad } {
+    let tasks = load_tasks(path)?
+    let kept: Vec<Task> = Vec.new()
+    let found = false
+    for t in move tasks {
+        if t.id == id {
+            found = true
+        } else {
+            kept.push(move t)
+        }
+    }
+    if found {
+        save_tasks(path, kept)?
+    }
+    found
+}
+
+/// Remove all completed tasks. Returns the number removed.
+pub fn clear_completed(path: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad } {
+    let tasks = load_tasks(path)?
+    let kept: Vec<Task> = Vec.new()
+    let removed: u64 = 0
+    for t in move tasks {
+        if t.done {
+            removed = removed + 1u64
+        } else {
+            kept.push(move t)
+        }
+    }
+    save_tasks(path, kept)?
+    removed
+}
+
+pub fn print_usage() -> () needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("btask: a command-line task manager\n")?
+    std.sys.Stdio.write_out("Usage: btask <command> [args]\n")?
+    std.sys.Stdio.write_out("Commands:\n")?
+    std.sys.Stdio.write_out("  add <description> [due]   Add a new task with optional due date\n")?
+    std.sys.Stdio.write_out("  list [all|done|pending]   List tasks (default: all)\n")?
+    std.sys.Stdio.write_out("  done <id>           Mark a task as done / undone\n")?
+    std.sys.Stdio.write_out("  due <id> [date]     Set or clear due date for a task\n")?
+    std.sys.Stdio.write_out("  edit <id> <text>    Edit a task's description\n")?
+    std.sys.Stdio.write_out("  rm <id>             Remove a task\n")?
+    std.sys.Stdio.write_out("  clear               Remove all completed tasks\n")?
+    std.sys.Stdio.write_out("Environment:\n")?
+    std.sys.Stdio.write_out("  BTASK_FILE          Path to the tasks JSON file (default: tasks.json)\n")?
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std.sys.IoError, std.json.Bad } {
+    let args = std.os.args()
+    let path = std.sys.Env.var("BTASK_FILE") ?? "tasks.json"
+
+    if args.len() == 0u64 {
+        print_usage()?
+        return 0u8
+    }
+
+    if args[0] == "add" {
+        if args.len() < 2u64 {
+            std.sys.Stdio.write_out("Usage: btask add <description> [due]\n")?
+            return 1u8
+        }
+        let due: Option<str> = if args.len() >= 3u64 { Option.Some(args[2].clone()) } else { Option.None }
+        let id = add_task(path, args[1], due)?
+        std.sys.Stdio.write_out("Added task #$id\n")?
+        0u8
+    } else if args[0] == "list" {
+        let filter: str = if args.len() >= 2u64 { args[1].clone() } else { "all" }
+        let tasks = list_tasks(path)?
+        let filtered = filter_tasks(tasks, filter)
+        if filtered.len() == 0u64 {
+            std.sys.Stdio.write_out("No tasks.\n")?
+        } else {
+            for t in filtered {
+                let status = if t.done { "[x]" } else { "[ ]" }
+                let due_str = match t.due {
+                    .Some(d) => " due:$d",
+                    .None => "",
+                }
+                std.sys.Stdio.write_out("$status #${t.id} ${t.description}$due_str\n")?
+            }
+        }
+        0u8
+    } else if args[0] == "done" {
+        if args.len() < 2u64 {
+            std.sys.Stdio.write_out("Usage: btask done <id>\n")?
+            return 1u8
+        }
+        let id = std.num.parse_u64(args[1]) ?? 0u64
+        if id == 0u64 {
+            std.sys.Stdio.write_out("Invalid task id: $args[1]\n")?
+            return 1u8
+        }
+        if toggle_done(path, id)? {
+            std.sys.Stdio.write_out("Task #$id updated\n")?
+        } else {
+            std.sys.Stdio.write_out("Task #$id not found\n")?
+        }
+        0u8
+    } else if args[0] == "due" {
+        if args.len() < 2u64 {
+            std.sys.Stdio.write_out("Usage: btask due <id> [date]\n")?
+            return 1u8
+        }
+        let id = std.num.parse_u64(args[1]) ?? 0u64
+        if id == 0u64 {
+            std.sys.Stdio.write_out("Invalid task id: $args[1]\n")?
+            return 1u8
+        }
+        let due: Option<str> = if args.len() >= 3u64 { Option.Some(args[2].clone()) } else { Option.None }
+        if set_due(path, id, due)? {
+            match due {
+                .Some(d) => std.sys.Stdio.write_out("Task #$id due date set to $d\n")?,
+                .None => std.sys.Stdio.write_out("Task #$id due date cleared\n")?,
+            }
+        } else {
+            std.sys.Stdio.write_out("Task #$id not found\n")?
+        }
+        0u8
+    } else if args[0] == "edit" {
+        if args.len() < 3u64 {
+            std.sys.Stdio.write_out("Usage: btask edit <id> <text>\n")?
+            return 1u8
+        }
+        let id = std.num.parse_u64(args[1]) ?? 0u64
+        if id == 0u64 {
+            std.sys.Stdio.write_out("Invalid task id: $args[1]\n")?
+            return 1u8
+        }
+        let text = args[2]
+        if edit_task(path, id, text)? {
+            std.sys.Stdio.write_out("Task #$id updated\n")?
+        } else {
+            std.sys.Stdio.write_out("Task #$id not found\n")?
+        }
+        0u8
+    } else if args[0] == "rm" {
+        if args.len() < 2u64 {
+            std.sys.Stdio.write_out("Usage: btask rm <id>\n")?
+            return 1u8
+        }
+        let id = std.num.parse_u64(args[1]) ?? 0u64
+        if id == 0u64 {
+            std.sys.Stdio.write_out("Invalid task id: $args[1]\n")?
+            return 1u8
+        }
+        if remove_task(path, id)? {
+            std.sys.Stdio.write_out("Task #$id removed\n")?
+        } else {
+            std.sys.Stdio.write_out("Task #$id not found\n")?
+        }
+        0u8
+    } else if args[0] == "clear" {
+        let removed = clear_completed(path)?
+        std.sys.Stdio.write_out("Removed $removed completed task(s)\n")?
+        0u8
+    } else {
+        print_usage()?
+        0u8
+    }
+}
+
+test "next_id is max plus one" {
+    let tasks = [
+        Task { id: 1u64, description: "a".clone(), done: false, due: .None },
+        Task { id: 3u64, description: "b".clone(), done: false, due: .None },
+    ]
+    assert next_id(tasks) == 4u64
+}
+
+test "next_id is one for empty list" {
+    let tasks: Vec<Task> = Vec.new()
+    assert next_id(tasks) == 1u64
+}
+
+test "add and list round trip" {
+    provide { std.sys.MemFs } {
+        let id = add_task("memfs-test.json", "buy milk", .None)?
+        assert id == 1u64
+        let tasks = list_tasks("memfs-test.json")?
+        assert tasks.len() == 1u64
+        assert tasks[0].id == 1u64
+        assert tasks[0].description == "buy milk"
+        assert tasks[0].done == false
+    }
+}
+
+test "toggle_done flips state" {
+    provide { std.sys.MemFs } {
+        add_task("toggle.json", "first task", .None)?
+        assert toggle_done("toggle.json", 1u64)? == true
+        let tasks = list_tasks("toggle.json")?
+        assert tasks[0].done == true
+        assert toggle_done("toggle.json", 1u64)? == true
+        let t2 = list_tasks("toggle.json")?
+        assert t2[0].done == false
+    }
+}
+
+test "toggle_done returns false for missing id" {
+    provide { std.sys.MemFs } {
+        assert toggle_done("missing.json", 99u64)? == false
+    }
+}
+
+test "remove_task deletes task" {
+    provide { std.sys.MemFs } {
+        add_task("rm.json", "task one", .None)?
+        add_task("rm.json", "task two", .None)?
+        assert remove_task("rm.json", 1u64)? == true
+        let tasks = list_tasks("rm.json")?
+        assert tasks.len() == 1u64
+        assert tasks[0].id == 2u64
+        assert remove_task("rm.json", 99u64)? == false
+    }
+}
+
+test "add task with due date" {
+    provide { std.sys.MemFs } {
+        let id = add_task("due-test.json", "buy milk", .Some("2026-12-31"))?
+        assert id == 1u64
+        let tasks = list_tasks("due-test.json")?
+        assert tasks.len() == 1u64
+        assert tasks[0].due is .Some("2026-12-31")
+    }
+}
+
+test "set_due updates existing task" {
+    provide { std.sys.MemFs } {
+        add_task("set-due.json", "first task", .None)?
+        assert set_due("set-due.json", 1u64, .Some("2026-01-15"))? == true
+        let tasks = list_tasks("set-due.json")?
+        assert tasks[0].due is .Some("2026-01-15")
+    }
+}
+
+test "set_due returns false for missing id" {
+    provide { std.sys.MemFs } {
+        assert set_due("missing.json", 99u64, .Some("2026-01-15"))? == false
+    }
+}
+
+test "edit_task updates description" {
+    provide { std.sys.MemFs } {
+        add_task("edit.json", "old text", .None)?
+        assert edit_task("edit.json", 1u64, "new text")? == true
+        let tasks = list_tasks("edit.json")?
+        assert tasks[0].description == "new text"
+    }
+}
+
+test "edit_task returns false for missing id" {
+    provide { std.sys.MemFs } {
+        assert edit_task("missing.json", 99u64, "text")? == false
+    }
+}
+
+test "clear_completed removes done tasks" {
+    provide { std.sys.MemFs } {
+        add_task("clear.json", "done task", .None)?
+        add_task("clear.json", "pending task", .None)?
+        toggle_done("clear.json", 1u64)?
+        let removed = clear_completed("clear.json")?
+        assert removed == 1u64
+        let tasks = list_tasks("clear.json")?
+        assert tasks.len() == 1u64
+        assert tasks[0].description == "pending task"
+    }
+}
+
+test "filter_tasks returns done only" {
+    let tasks = [
+        Task { id: 1u64, description: "a".clone(), done: true, due: .None },
+        Task { id: 2u64, description: "b".clone(), done: false, due: .None },
+        Task { id: 3u64, description: "c".clone(), done: true, due: .None },
+    ]
+    let done = filter_tasks(tasks, "done")
+    assert done.len() == 2u64
+    assert done[0].id == 1u64
+    assert done[1].id == 3u64
+}
+
+test "filter_tasks returns pending only" {
+    let tasks = [
+        Task { id: 1u64, description: "a".clone(), done: true, due: .None },
+        Task { id: 2u64, description: "b".clone(), done: false, due: .None },
+        Task { id: 3u64, description: "c".clone(), done: true, due: .None },
+    ]
+    let pending = filter_tasks(tasks, "pending")
+    assert pending.len() == 1u64
+    assert pending[0].id == 2u64
+}
+
+test "filter_tasks returns all" {
+    let tasks = [
+        Task { id: 1u64, description: "a".clone(), done: true, due: .None },
+        Task { id: 2u64, description: "b".clone(), done: false, due: .None },
+    ]
+    let all = filter_tasks(tasks, "all")
+    assert all.len() == 2u64
+}
