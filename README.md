@@ -37,9 +37,9 @@ Task #2 removed
 
 | Environment variable | Default | Description |
 |----------------------|---------|-------------|
-| `BTASK_FILE` | `tasks.json` | Path to the JSON storage file |
+| `BTASK_FILE` | `~/.btask.json` | Path to the JSON storage file. Falls back to `tasks.json` if neither `HOME` nor `USERPROFILE` is set. |
 
-Tasks are persisted as JSON in the storage file. The default path `tasks.json` is relative to your current working directory, so running `btask` from different folders creates separate task lists.
+Tasks are persisted as JSON in the storage file. The default path is `~/.btask.json` (using `$HOME` on Unix/macOS or `%USERPROFILE%` on Windows), falling back to `tasks.json` in the current directory if neither environment variable is set.
 
 ## Build and run
 

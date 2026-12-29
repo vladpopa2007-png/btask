@@ -19,17 +19,19 @@ pub struct Task {
     pub due: Option<str>,
 }
 
-/// Load tasks from a JSON file. Missing or empty file -> empty vec.
-pub fn load_tasks(path: str) -> Vec<Task> needs { std.sys.Fs } fails { std.json.Bad } {
-    let text = try { std.sys.Fs.read_text(path)? } catch { std.sys.IoError { .. } => "", std.Malformed { .. } => "" }
+/// Load tasks from a JSON file. Missing file -> empty vec.
+/// Propagates read and parse errors so callers don't silently overwrite data.
+pub fn load_tasks(path: str) -> Vec<Task> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    if !std.sys.Fs.exists(path)? { return Vec.new() }
+    let text = std.sys.Fs.read_text(path)?
     if text.len() == 0u64 { return Vec.new() }
     std.json.decode<Vec<Task>>(text)?
 }
 
-/// Save tasks to a JSON file.
+/// Save tasks to a JSON file. Uses atomic write to protect against interruption.
 pub fn save_tasks(path: str, tasks: Vec<Task>) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
     let json = std.json.encode(tasks)
-    std.sys.write_text(path, json)?
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(json))?
 }
 
 /// Compute the next available task id.
@@ -42,7 +44,7 @@ pub fn next_id(tasks: [Task]) -> u64 {
 }
 
 /// Add a task and return its new id.
-pub fn add_task(path: str, description: str, due: Option<str>) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad } {
+pub fn add_task(path: str, description: str, due: Option<str>) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
     let tasks = load_tasks(path)?
     let id = next_id(tasks)
     let task = Task { id: id, description: description.clone(), done: false, due: due.clone() }
@@ -53,7 +55,7 @@ pub fn add_task(path: str, description: str, due: Option<str>) -> u64 needs { st
 }
 
 /// List all tasks.
-pub fn list_tasks(path: str) -> Vec<Task> needs { std.sys.Fs } fails { std.json.Bad } {
+pub fn list_tasks(path: str) -> Vec<Task> needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
     load_tasks(path)?
 }
 
@@ -73,7 +75,7 @@ pub fn filter_tasks(tasks: [Task], status: str) -> Vec<Task> {
 }
 
 /// Mark a task as done (or undo if already done). Returns true if found.
-pub fn toggle_done(path: str, id: u64) -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad } {
+pub fn toggle_done(path: str, id: u64) -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
     let tasks = load_tasks(path)?
     let found = false
     for t in mut tasks {
@@ -90,7 +92,7 @@ pub fn toggle_done(path: str, id: u64) -> bool needs { std.sys.Fs } fails { std.
 
 /// Set or clear the due date on an existing task. Returns true if found.
 /// If `due` is `.None`, the due date is cleared.
-pub fn set_due(path: str, id: u64, due: Option<str>) -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad } {
+pub fn set_due(path: str, id: u64, due: Option<str>) -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
     let tasks = load_tasks(path)?
     let found = false
     for t in mut tasks {
@@ -106,7 +108,7 @@ pub fn set_due(path: str, id: u64, due: Option<str>) -> bool needs { std.sys.Fs 
 }
 
 /// Edit a task's description. Returns true if found.
-pub fn edit_task(path: str, id: u64, description: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad } {
+pub fn edit_task(path: str, id: u64, description: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
     let tasks = load_tasks(path)?
     let found = false
     for t in mut tasks {
@@ -122,7 +124,7 @@ pub fn edit_task(path: str, id: u64, description: str) -> bool needs { std.sys.F
 }
 
 /// Remove a task by id. Returns true if found.
-pub fn remove_task(path: str, id: u64) -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad } {
+pub fn remove_task(path: str, id: u64) -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
     let tasks = load_tasks(path)?
     let kept: Vec<Task> = Vec.new()
     let found = false
@@ -140,7 +142,7 @@ pub fn remove_task(path: str, id: u64) -> bool needs { std.sys.Fs } fails { std.
 }
 
 /// Remove all completed tasks. Returns the number removed.
-pub fn clear_completed(path: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad } {
+pub fn clear_completed(path: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
     let tasks = load_tasks(path)?
     let kept: Vec<Task> = Vec.new()
     let removed: u64 = 0
@@ -167,12 +169,19 @@ pub fn print_usage() -> () needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out("  rm <id>             Remove a task\n")?
     std.sys.Stdio.write_out("  clear               Remove all completed tasks\n")?
     std.sys.Stdio.write_out("Environment:\n")?
-    std.sys.Stdio.write_out("  BTASK_FILE          Path to the tasks JSON file (default: tasks.json)\n")?
+    std.sys.Stdio.write_out("  BTASK_FILE          Path to the tasks JSON file (default: ~/.btask.json)\n")?
 }
 
-pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std.sys.IoError, std.json.Bad } {
+/// Default storage path: ~/.btask.json on Unix/macOS, %USERPROFILE%\.btask.json on Windows,
+/// falling back to tasks.json if neither HOME nor USERPROFILE is set.
+fn default_path() -> str needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? (std.sys.Env.var("USERPROFILE") ?? "")
+    if home == "" { "tasks.json" } else { "$home/.btask.json" }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
     let args = std.os.args()
-    let path = std.sys.Env.var("BTASK_FILE") ?? "tasks.json"
+    let path = std.sys.Env.var("BTASK_FILE") ?? default_path()
 
     if args.len() == 0u64 {
         print_usage()?

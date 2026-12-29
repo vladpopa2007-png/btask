@@ -21,7 +21,7 @@ blood build btask.main -o ./btask.exe   # native binary (needs Clang 16+)
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `BTASK_FILE` | `tasks.json` | Path to the JSON storage file |
+| `BTASK_FILE` | `~/.btask.json` | Path to the JSON storage file |
 
 ## Features
 
@@ -32,7 +32,7 @@ blood build btask.main -o ./btask.exe   # native binary (needs Clang 16+)
 - `edit` — edit a task's description
 - `rm` — remove a task by ID
 - `clear` — remove all completed tasks
-- JSON persistence via `std.sys.write_text` / `std.sys.Fs.read_text`
+- JSON persistence via `std.sys.Fs.write_atomic` / `std.sys.Fs.read_text`
 - `BTASK_FILE` environment variable for custom storage path
 
 ## Syntax notes (Blood 0.0.23)
@@ -48,7 +48,7 @@ blood build btask.main -o ./btask.exe   # native binary (needs Clang 16+)
 - `std.num.parse_u64(s) ?? 0u64` — parse number with default
 - `std.sys.Env.var("KEY") ?? "default"` — read env var with fallback
 - `std.sys.Fs.read_text(path) fails { IoError, Malformed }` — read file
-- `std.sys.write_text(path, text) fails { IoError }` — write file
+- `std.sys.Fs.write_atomic(path, std.bytes.of_str(json)) fails { IoError }` — write file atomically
 - `std.os.args() -> Vec<str>` — CLI args (no program name)
 - `"$status #${t.id} ${t.description}\n"` — string interpolation with field access
 - `test "name" { ... }` — test blocks
