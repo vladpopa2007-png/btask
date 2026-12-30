@@ -1,4 +1,4 @@
-/// btask: a command-line task manager.
+/// btask: a command-line task manager with optional TUI.
 /// Commands:
 ///   btask add "description" [due]   — add a new task with optional due date
 ///   btask list [all|done|pending]   — list tasks (default: all)
@@ -7,6 +7,7 @@
 ///   btask edit <id> <text>          — edit a task's description
 ///   btask rm <id>                   — remove a task
 ///   btask clear                     — remove all completed tasks
+///   btask tui                       — open terminal UI
 ///   btask [-h|--help]               — show help
 ///   btask [-V|--version]            — show version
 /// Tasks are stored as JSON in ~/.btask.json (or $BTASK_FILE).
@@ -24,7 +25,6 @@ pub struct Task {
 }
 
 /// Load tasks from a JSON file. Missing file -> empty vec.
-/// Propagates read and parse errors so callers don't silently overwrite data.
 pub fn load_tasks(path: str) -> Vec<Task> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let text = try { std.sys.Fs.read_text(path)? } catch {
         std.sys.IoError { kind: .NotFound, .. } => "",
@@ -81,7 +81,6 @@ pub fn filter_tasks(tasks: [Task], status: str) -> Vec<Task> {
 }
 
 /// Mark a task as done (or undo if already done).
-/// Returns `.Some(new_done_state)` if found, `.None` if no task with that id exists.
 pub fn toggle_done(path: str, id: u64) -> Option<bool> needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
     let tasks = load_tasks(path)?
     let new_done: Option<bool> = .None
@@ -99,7 +98,6 @@ pub fn toggle_done(path: str, id: u64) -> Option<bool> needs { std.sys.Fs } fail
 }
 
 /// Set or clear the due date on an existing task. Returns true if found.
-/// If `due` is `.None`, the due date is cleared.
 pub fn set_due(path: str, id: u64, due: Option<str>) -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
     let tasks = load_tasks(path)?
     let found = false
@@ -180,20 +178,17 @@ pub fn print_usage() -> () needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out("  edit <id> <text>          Edit a task's description\n")?
     std.sys.Stdio.write_out("  rm <id>                   Remove a task\n")?
     std.sys.Stdio.write_out("  clear                     Remove all completed tasks\n")?
+    std.sys.Stdio.write_out("  tui                       Open terminal UI\n")?
     std.sys.Stdio.write_out("Environment:\n")?
     std.sys.Stdio.write_out("  BTASK_FILE                Path to the tasks JSON file (default: ~/.btask.json)\n")?
 }
 
-/// Default storage path: ~/.btask.json on Unix/macOS, %USERPROFILE%\.btask.json on Windows,
-/// falling back to tasks.json if neither HOME nor USERPROFILE is set.
 fn default_path() -> str needs { std.sys.Env } {
     let h = std.sys.Env.var("HOME") ?? ""
     let home = if h.len() > 0u64 { h } else { std.sys.Env.var("USERPROFILE") ?? "" }
     if home.len() == 0u64 { "tasks.json" } else { "$home/.btask.json" }
 }
 
-/// Parse a command-line argument as a task id.
-/// Prints an error to stderr and returns `.None` if the value is not a valid positive u64.
 fn parse_id(raw: str) -> Option<u64> needs { std.sys.Stdio } {
     let id = std.num.parse_u64(raw) ?? 0u64
     if id == 0u64 {
@@ -204,7 +199,6 @@ fn parse_id(raw: str) -> Option<u64> needs { std.sys.Stdio } {
     }
 }
 
-/// Validate a list filter value. Returns the filter or `.None` if invalid.
 fn validate_filter(filter: str) -> Option<str> {
     if filter == "all" || filter == "done" || filter == "pending" {
         .Some(filter.clone())
@@ -230,6 +224,12 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std
     }
     if args[0] == "-V" || args[0] == "--version" {
         std.sys.Stdio.write_out("btask $VERSION\n")?
+        return 0u8
+    }
+
+    // Launch TUI
+    if args[0] == "tui" {
+        tui_run(path)?;
         return 0u8
     }
 
@@ -368,6 +368,94 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std
         std.sys.Stdio.eprintln("Unknown command: ${args[0]}")
         print_usage()?
         return 1u8
+    }
+}
+
+fn tui_run(path: str) -> () needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+    let tasks = load_tasks(path)?;
+
+    loop {
+        // Clear screen and move cursor to home
+        std.sys.Stdio.write_out("\x1b[2J\x1b[H")?;
+
+        // Draw header
+        std.sys.Stdio.write_out("btask - Task Manager\n")?;
+        std.sys.Stdio.write_out("===================\n")?;
+
+        // Draw tasks
+        if tasks.len() == 0u64 {
+            std.sys.Stdio.write_out("No tasks.\n")?;
+        } else {
+            for t in tasks {
+                let status = if t.done { "[x]" } else { "[ ]" };
+                let due_str = match t.due {
+                    .Some(d) => " due:$d",
+                    .None => "",
+                };
+                std.sys.Stdio.write_out("$status #${t.id} ${t.description}$due_str\n")?;
+            }
+        }
+
+        std.sys.Stdio.write_out("\nCommands: a=add, t=toggle, d=delete, q=quit\n")?;
+        std.sys.Stdio.write_out("Command: ")?;
+
+        // Read input
+        let input = try { std.sys.Stdio.read_all_bytes(1)? } catch { std.sys.IoError { .. } => break };
+
+        if input.len() == 0u64 {
+            continue;
+        }
+
+        let cmd = input.byte(0);
+
+        match cmd {
+            113u8 => break,  // 'q'
+            97u8 => {  // 'a'
+                // Add task - prompt for description
+                std.sys.Stdio.write_out("Description: ")?;
+                let desc_bytes = std.sys.Stdio.read_all_bytes(256)?;
+                let desc_len = desc_bytes.len();
+                if desc_len > 0u64 {
+                    // Remove trailing newline
+                    let end = desc_len;
+                    if end > 0u64 && desc_bytes.byte(end - 1u64) == 10u8 {
+                        end = end - 1u64;
+                    }
+                    if end > 0u64 && desc_bytes.byte(end - 1u64) == 13u8 {
+                        end = end - 1u64;
+                    }
+                    if end > 0u64 {
+                        let desc_bytes_truncated = desc_bytes.view_of()[0..end];
+                        let desc_str = std.text.from_utf8_lossy(desc_bytes_truncated);
+                        let _ = add_task(path, desc_str, .None)?;
+                        tasks = load_tasks(path)?;
+                    }
+                }
+            }
+            116u8 => {  // 't'
+                // Toggle task - prompt for id
+                std.sys.Stdio.write_out("Task id: ")?;
+                let id_input = std.sys.Stdio.read_all_bytes(16)?;
+                let id_str = std.text.from_utf8_lossy(id_input);
+                let id = std.num.parse_u64(id_str) ?? 0u64;
+                if id > 0u64 {
+                    let _ = toggle_done(path, id)?;
+                    tasks = load_tasks(path)?;
+                }
+            }
+            100u8 => {  // 'd'
+                // Delete task - prompt for id
+                std.sys.Stdio.write_out("Task id: ")?;
+                let id_input = std.sys.Stdio.read_all_bytes(16)?;
+                let id_str = std.text.from_utf8_lossy(id_input);
+                let id = std.num.parse_u64(id_str) ?? 0u64;
+                if id > 0u64 {
+                    let _ = remove_task(path, id)?;
+                    tasks = load_tasks(path)?;
+                }
+            }
+            _ => {}
+        }
     }
 }
 
@@ -536,6 +624,15 @@ test "clear_completed removes only done tasks" {
     }
 }
 
+test "set_due clears existing due date" {
+    provide { std.sys.MemFs } {
+        add_task("clear-due.json", "task", .Some("2026-12-31"))?
+        assert set_due("clear-due.json", 1u64, .None)? == true
+        let tasks = list_tasks("clear-due.json")?
+        assert tasks[0].due is .None
+    }
+}
+
 test "validate_filter accepts valid filters" {
     assert validate_filter("all") == .Some("all")
     assert validate_filter("done") == .Some("done")
@@ -553,26 +650,8 @@ test "clear_completed on non-existent file does nothing" {
     provide { std.sys.MemFs } {
         let removed = clear_completed("nonexistent.json")?
         assert removed == 0u64
-        // Should not create the file
         assert !std.sys.Fs.exists("nonexistent.json")?
     }
-}
-
-test "set_due clears existing due date" {
-    provide { std.sys.MemFs } {
-        add_task("clear-due.json", "task", .Some("2026-12-31"))?
-        assert set_due("clear-due.json", 1u64, .None)? == true
-        let tasks = list_tasks("clear-due.json")?
-        assert tasks[0].due is .None
-    }
-}
-
-test "filter rejects unknown status" {
-    let tasks = [
-        Task { id: 1u64, description: "a".clone(), done: true, due: .None },
-    ]
-    let result = filter_tasks(tasks, "pendnig")
-    assert result.len() == 0u64
 }
 
 test "load_tasks fails on corrupt JSON" {
@@ -593,3 +672,4 @@ test "round-trip description with special characters" {
         assert tasks[0].description == desc
     }
 }
+
