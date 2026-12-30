@@ -44,10 +44,13 @@ Tasks are persisted as JSON in the storage file. The default path is `~/.btask.j
 ## Build and run
 
 ```bash
-# Build (native binary, requires Clang 16+ on Windows)
+# Build (native binary, requires Clang 16+)
+blood build btask.main -o ./btask
+
+# On Windows, the binary is btask.exe:
 blood build btask.main -o ./btask.exe
 
-# Run (on Windows, the built binary is btask.exe; examples use ./btask for Git Bash)
+# Run
 ./btask add "Learn Blood"
 ./btask list
 
@@ -57,16 +60,14 @@ blood test
 blood test --engine vm
 ```
 
-Blood 0.0.23 requires Clang 16+ for native compilation on Windows. Install via:
-
-```bash
-winget install LLVM.LLVM
-```
+Blood requires Clang 16+ for native compilation.
+- **Windows**: Install via `winget install LLVM.LLVM`, then set `BLOOD_CC` and `BLOOD_STD_STORE` (see Environment setup below).
+- **macOS/Linux**: Clang is typically available via your package manager (`brew install llvm` on macOS, `apt install clang` on Ubuntu).
 
 Set up environment variables (use PowerShell or Git Bash):
 
 ```bash
-# Git Bash / PowerShell (Unix-style syntax):
+# Git Bash / POSIX shells (sh, bash, zsh):
 export BLOOD_CC="C:/Program Files/LLVM/bin/clang.exe"
 export BLOOD_STD_STORE="$HOME/.blood/toolchains/v0.0.23/std-store"
 
@@ -75,15 +76,15 @@ $env:BLOOD_CC = "C:\Program Files\LLVM\bin\clang.exe"
 $env:BLOOD_STD_STORE = "$HOME\.blood\toolchains\v0.0.23\std-store"
 ```
 
-Replace `$HOME` or `%USERPROFILE%` with your actual Windows username if needed.
+Replace `$HOME` with your actual home directory path (e.g., `C:\Users\alice`) if needed.
 
 ## Date format
 
-Due dates are stored as free-form text in `YYYY-MM-DD` format (e.g., `2026-12-31`). Blood does not validate the date at this time — any string is accepted.
+Due dates are stored as free-form text in `YYYY-MM-DD` format (e.g., `2026-12-31`). btask does not validate the date at this time — any string is accepted.
 
 ## Multi-word text
 
-Descriptions and new text for `edit` can contain spaces. Quote them if your shell requires it:
+Wrap multi-word descriptions in quotes:
 
 ```
 ./btask add "Buy milk and eggs" "2026-12-31"

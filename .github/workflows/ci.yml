@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Blood toolchain
+        run: |
+          curl -fsSLO https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-linux-x86_64.tar.gz
+          tar -xzf blood-0.0.23-linux-x86_64.tar.gz
+          echo "BLOOD_STD_STORE=$PWD/blood-0.0.23-linux-x86_64.tar.gz/std-store" >> $GITHUB_ENV
+          echo "$PWD/blood-0.0.23-linux-x86_64.tar.gz/bin" >> $GITHUB_PATH
+
+      - name: Install Clang
+        run: sudo apt-get update && sudo apt-get install -y clang
+
+      - name: blood check
+        run: blood load . && blood check
+
+      - name: blood test
+        run: blood test
+
+      - name: blood build
+        run: blood build btask.main -o ./btask
