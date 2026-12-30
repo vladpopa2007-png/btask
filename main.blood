@@ -229,6 +229,10 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std
 
     // Launch TUI
     if args[0] == "tui" {
+        if args.len() != 1u64 {
+            std.sys.Stdio.eprintln("Usage: btask tui")
+            return 1u8
+        }
         tui_run(path)?;
         return 0u8
     }
@@ -371,16 +375,40 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std
     }
 }
 
+fn read_line() -> Option<str> needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let buf = std.bytes.Bytes.new();
+    loop {
+        let count = try { std.sys.Stdio.read_in_max(mut buf, 1u64)? } catch { std.sys.IoError { .. } => return .None };
+        if count == 0u64 {
+            return .None;
+        }
+        let b = buf.byte(0);
+        if b == 10u8 {
+            break;
+        } else if b == 13u8 {
+        }
+    }
+    .Some(std.text.from_utf8_lossy(buf.view_of()))
+}
+
 fn tui_run(path: str) -> () needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
     let tasks = load_tasks(path)?;
+    let status_msg: str = "";
 
     loop {
-        // Clear screen and move cursor to home
-        std.sys.Stdio.write_out("\x1b[2J\x1b[H")?;
+        // Only emit ANSI screen clear if stdout is a TTY
+        if std.sys.Stdio.is_tty(1) {
+            std.sys.Stdio.write_out("\x1b[2J\x1b[H")?;
+        }
 
         // Draw header
         std.sys.Stdio.write_out("btask - Task Manager\n")?;
         std.sys.Stdio.write_out("===================\n")?;
+
+        // Draw status message
+        if status_msg.len() > 0u64 {
+            std.sys.Stdio.write_out("$status_msg\n\n")?;
+        }
 
         // Draw tasks
         if tasks.len() == 0u64 {
@@ -400,61 +428,130 @@ fn tui_run(path: str) -> () needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.
         std.sys.Stdio.write_out("Command: ")?;
 
         // Read input
-        let input = try { std.sys.Stdio.read_all_bytes(1)? } catch { std.sys.IoError { .. } => break };
+        match read_line()? {
+            .None => break,
+            .Some(cmd_line) => {
+                if cmd_line.len() == 0u64 {
+                    continue;
+                }
+                let cmd = cmd_line.byte(0);
 
-        if input.len() == 0u64 {
-            continue;
-        }
-
-        let cmd = input.byte(0);
-
-        match cmd {
-            113u8 => break,  // 'q'
-            97u8 => {  // 'a'
-                // Add task - prompt for description
-                std.sys.Stdio.write_out("Description: ")?;
-                let desc_bytes = std.sys.Stdio.read_all_bytes(256)?;
-                let desc_len = desc_bytes.len();
-                if desc_len > 0u64 {
-                    // Remove trailing newline
-                    let end = desc_len;
-                    if end > 0u64 && desc_bytes.byte(end - 1u64) == 10u8 {
-                        end = end - 1u64;
+                match cmd {
+                    113u8 => break,
+                    81u8 => break,
+                    97u8 => {
+                        std.sys.Stdio.write_out("Description: ")?;
+                        match read_line()? {
+                            .None => break,
+                            .Some(desc) => {
+                                if desc.len() == 0u64 {
+                                    status_msg = "Error: description cannot be empty";
+                                } else {
+                                    let _ = add_task(path, desc, .None)?;
+                                    status_msg = "Added task";
+                                    tasks = load_tasks(path)?;
+                                }
+                            }
+                        }
                     }
-                    if end > 0u64 && desc_bytes.byte(end - 1u64) == 13u8 {
-                        end = end - 1u64;
+                    65u8 => {
+                        std.sys.Stdio.write_out("Description: ")?;
+                        match read_line()? {
+                            .None => break,
+                            .Some(desc) => {
+                                if desc.len() == 0u64 {
+                                    status_msg = "Error: description cannot be empty";
+                                } else {
+                                    let _ = add_task(path, desc, .None)?;
+                                    status_msg = "Added task";
+                                    tasks = load_tasks(path)?;
+                                }
+                            }
+                        }
                     }
-                    if end > 0u64 {
-                        let desc_bytes_truncated = desc_bytes.view_of()[0..end];
-                        let desc_str = std.text.from_utf8_lossy(desc_bytes_truncated);
-                        let _ = add_task(path, desc_str, .None)?;
-                        tasks = load_tasks(path)?;
+                    116u8 => {
+                        std.sys.Stdio.write_out("Task id: ")?;
+                        match read_line()? {
+                            .None => break,
+                            .Some(id_str) => {
+                                let id = std.num.parse_u64(id_str) ?? 0u64;
+                                if id == 0u64 {
+                                    status_msg = "Error: invalid task id";
+                                } else {
+                                    match toggle_done(path, id)? {
+                                        .Some(_) => {
+                                            status_msg = "Task toggled";
+                                            tasks = load_tasks(path)?;
+                                        }
+                                        .None => status_msg = "Task not found",
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    84u8 => {
+                        std.sys.Stdio.write_out("Task id: ")?;
+                        match read_line()? {
+                            .None => break,
+                            .Some(id_str) => {
+                                let id = std.num.parse_u64(id_str) ?? 0u64;
+                                if id == 0u64 {
+                                    status_msg = "Error: invalid task id";
+                                } else {
+                                    match toggle_done(path, id)? {
+                                        .Some(_) => {
+                                            status_msg = "Task toggled";
+                                            tasks = load_tasks(path)?;
+                                        }
+                                        .None => status_msg = "Task not found",
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    100u8 => {
+                        std.sys.Stdio.write_out("Task id: ")?;
+                        match read_line()? {
+                            .None => break,
+                            .Some(id_str) => {
+                                let id = std.num.parse_u64(id_str) ?? 0u64;
+                                if id == 0u64 {
+                                    status_msg = "Error: invalid task id";
+                                } else {
+                                    if remove_task(path, id)? {
+                                        status_msg = "Task removed";
+                                        tasks = load_tasks(path)?;
+                                    } else {
+                                        status_msg = "Task not found";
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    68u8 => {
+                        std.sys.Stdio.write_out("Task id: ")?;
+                        match read_line()? {
+                            .None => break,
+                            .Some(id_str) => {
+                                let id = std.num.parse_u64(id_str) ?? 0u64;
+                                if id == 0u64 {
+                                    status_msg = "Error: invalid task id";
+                                } else {
+                                    if remove_task(path, id)? {
+                                        status_msg = "Task removed";
+                                        tasks = load_tasks(path)?;
+                                    } else {
+                                        status_msg = "Task not found";
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    _ => {
+                        status_msg = "Unknown command";
                     }
                 }
             }
-            116u8 => {  // 't'
-                // Toggle task - prompt for id
-                std.sys.Stdio.write_out("Task id: ")?;
-                let id_input = std.sys.Stdio.read_all_bytes(16)?;
-                let id_str = std.text.from_utf8_lossy(id_input);
-                let id = std.num.parse_u64(id_str) ?? 0u64;
-                if id > 0u64 {
-                    let _ = toggle_done(path, id)?;
-                    tasks = load_tasks(path)?;
-                }
-            }
-            100u8 => {  // 'd'
-                // Delete task - prompt for id
-                std.sys.Stdio.write_out("Task id: ")?;
-                let id_input = std.sys.Stdio.read_all_bytes(16)?;
-                let id_str = std.text.from_utf8_lossy(id_input);
-                let id = std.num.parse_u64(id_str) ?? 0u64;
-                if id > 0u64 {
-                    let _ = remove_task(path, id)?;
-                    tasks = load_tasks(path)?;
-                }
-            }
-            _ => {}
         }
     }
 }
