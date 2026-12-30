@@ -578,14 +578,14 @@ test "filter rejects unknown status" {
 test "load_tasks fails on corrupt JSON" {
     provide { std.sys.MemFs } {
         std.sys.write_text("corrupt.json", "{invalid json")?
-        let ok = try { load_tasks("corrupt.json")?; false } catch { _ => true }
+        let ok = try { load_tasks("corrupt.json")?; false } catch { std.json.Bad { .. } => true, _ => false }
         assert ok == true
     }
 }
 
 test "round-trip description with special characters" {
     provide { std.sys.MemFs } {
-        let desc = "line1\nline2\tquotes backslashes unicode☺"
+        let desc = "line1\nline2\t\"quotes\"\\backslashes unicode☺"
         let id = add_task("special.json", desc, .None)?
         assert id == 1u64
         let tasks = list_tasks("special.json")?
